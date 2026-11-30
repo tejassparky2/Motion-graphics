@@ -12,9 +12,23 @@ A puppet pulled away from the cloth is drawn from a blurred copy of its sprite, 
 
 Sprites are drawn once per process in "design units" (a standing figure is ~1000 units tall) at a resolution chosen
 from a small ladder to suit the on-screen size, then cached with a leather texture (fibre mottling) baked in.
+
+Upgrades of 30 Nov 2026 (research report "Mythology reels growth research"; each one can be switched off for an A/B
+test or an old look with MYTH_FX_OFF=name[,name] or MYTH_FX_OFF=all):
+  cloth    a different cloth per reel (seams, creases, stains from the reel's name), was one fixed cloth (seed 1729)
+           in every reel; the sameness also risks YouTube's "templated / mass-produced" rule
+  grain    film grain from one large texture at a new offset every frame (was 4 frames repeating)
+  flicker  smooth lamp flicker (value noise at ~6 Hz) instead of a random jump every frame (read as digital jitter)
+  glow     light wrap: the bright cloth glows a little over the leather's edges and punched holes (post(), once a frame)
+  motion   inertia: limbs trail when a puppet moves and swing through when it stops (a spring per puppet), plus a
+           rod tremble and a slow breath so no puppet is ever frozen; pose() adds anticipation to keyed moves
+  audio    (render_myth) a true-peak limiter at -2 dBTP instead of the soft clip, AAC 48 kHz / 320 kbps
+The render calls begin_frame(t) before each frame and renders a short pre-roll before a chunk's first frame, so the
+springs carry the same state across chunk boundaries.
 """
 import functools
 import math
+import os
 import zlib
 
 import cairo
@@ -43,6 +57,44 @@ VIOLET = (0.55, 0.30, 0.62)
 LAND = W > H                     # a landscape long video (1920x1080): the lamp sits in the middle and spreads wide
 LAMP_XY = (960.0, 600.0) if LAND else (540.0, 1010.0)
 LAMP_R = (1150.0, 760.0) if LAND else (610.0, 1260.0)          # the cloth's light falloff (x, y)
+
+# ------------------------------------------------------------------ switches, the reel, the frame clock
+
+FX_OFF = {s.strip() for s in os.environ.get("MYTH_FX_OFF", "").split(",") if s.strip()}
+FX_NAMES = ("cloth", "grain", "flicker", "glow", "motion", "audio")
+
+
+def fx(name):
+    """Is the 30 Nov 2026 upgrade `name` on? (MYTH_FX_OFF switches upgrades off for A/B tests.)"""
+    return "all" not in FX_OFF and name not in FX_OFF
+
+
+def fx_state():
+    return {n: fx(n) for n in FX_NAMES}
+
+
+REEL = os.environ.get("MYTH_REEL", "")
+NOW = None           # the current frame's time, set by begin_frame() (None: no frame clock, e.g. a one-off drawing)
+_CALL = 0            # puppet() calls so far in this frame: a puppet's identity from frame to frame
+_STATE = {}          # spring state per puppet
+_SCREEN_USED = False
+
+
+def set_reel(name):
+    """The reel being drawn: seeds its cloth (and camera_beats its camera grammar)."""
+    global REEL
+    if name != REEL:
+        REEL = name
+        screen_surface.cache_clear()
+
+
+def reel_seed(salt=""):
+    return zlib.crc32(f"{REEL}|{salt}".encode()) if (REEL and fx("cloth")) else 1729
+
+
+def begin_frame(t):
+    global NOW, _CALL, _SCREEN_USED
+    NOW, _CALL, _SCREEN_USED = t, 0, False
 
 # ------------------------------------------------------------------ numpy <-> cairo
 
@@ -76,8 +128,24 @@ def _smooth_noise(rng, shape, sigma):
 @functools.lru_cache(maxsize=1)
 def screen_surface():
     """The backlit cloth: an oil lamp behind it at LAMP_XY (warm off-white centre, falling off to dark brown edges),
-    a soft weave, two stitched panel seams, gentle creases and a few oil stains."""
-    rng = np.random.default_rng(1729)
+    a soft weave, two stitched panel seams, gentle creases and a few oil stains. Each reel gets its own seams, creases
+    and stains (reel_seed); with the "cloth" upgrade off (or no reel set) it is the original cloth, seed 1729."""
+    seed = reel_seed("cloth")
+    rng = np.random.default_rng(seed)
+    seams = (178.0, 902.0)
+    creases = ((300, 600, 1.35, 30, 0.035), (760, 1300, 1.75, 40, 0.03), (520, 300, 1.5, 24, 0.02))
+    stains = ((130, 1650, 120, 0.10), (980, 420, 90, 0.07), (860, 1720, 70, 0.08), (90, 700, 60, 0.05))
+    if seed != 1729:
+        lay = np.random.default_rng(seed + 1)
+        seams = (W * lay.uniform(0.11, 0.22), W * lay.uniform(0.78, 0.89))
+        creases = tuple((lay.uniform(0.15, 0.85) * W, lay.uniform(0.12, 0.88) * H, lay.uniform(1.2, 1.95),
+                         lay.uniform(22, 42), lay.uniform(0.018, 0.036)) for _ in range(int(lay.integers(2, 5))))
+        st = []
+        while len(st) < int(lay.integers(3, 6)):
+            sx, sy = lay.uniform(40, W - 40), lay.uniform(150, H - 120)
+            if ((sx - LAMP_XY[0]) / LAMP_R[0]) ** 2 + ((sy - LAMP_XY[1]) / LAMP_R[1]) ** 2 > 0.16:   # not mid-lamp
+                st.append((sx, sy, lay.uniform(50, 130), lay.uniform(0.04, 0.10)))
+        stains = tuple(st)
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     dx = (xx - LAMP_XY[0]) / LAMP_R[0]
     dy = (yy - LAMP_XY[1]) / LAMP_R[1]
@@ -92,19 +160,19 @@ def screen_surface():
     slub = gaussian_filter(rng.normal(0, 1, (H, W // 16 + 1)).astype(np.float32), (0.6, 2.0)).repeat(16, 1)[:, :W]
     slub = slub / (slub.std() + 1e-6) * 0.012
     tex = 1 + fib + slub
-    for sx in (178.0, 902.0):
+    for sx in seams:
         d = xx - sx - 6 * np.sin(yy / 260.0)
         tex *= 1 - 0.07 * np.exp(-(d / 2.2) ** 2)
         tex *= 1 + 0.03 * np.exp(-((d - 5) / 5.0) ** 2)
         st = (np.abs(d) < 2.5) & ((yy.astype(np.int32) // 9) % 2 == 0)
         tex *= np.where(st, 0.93, 1.0)
-    for (x0, y0, ang, wdt, k) in ((300, 600, 1.35, 30, 0.035), (760, 1300, 1.75, 40, 0.03), (520, 300, 1.5, 24, 0.02)):
+    for (x0, y0, ang, wdt, k) in creases:
         nx, ny = math.cos(ang), math.sin(ang)
         d = (xx - x0) * ny - (yy - y0) * nx
         along = np.exp(-(((xx - x0) * nx + (yy - y0) * ny) / 700.0) ** 2)
         tex *= 1 - k * along * np.exp(-(d / wdt) ** 2) + 0.6 * k * along * np.exp(-((d - wdt) / wdt) ** 2)
     stain = np.zeros((H, W), np.float32)
-    for (sx, sy, r, k) in ((130, 1650, 120, 0.10), (980, 420, 90, 0.07), (860, 1720, 70, 0.08), (90, 700, 60, 0.05)):
+    for (sx, sy, r, k) in stains:
         stain += k * np.exp(-(((xx - sx) ** 2 + (yy - sy) ** 2) / (r * r)) ** 1.5)
     # colour ramp: lamp light through cotton
     stops = np.array([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
@@ -132,16 +200,50 @@ def grain_surface(k):
     return surface_from_rgba(a)
 
 
+GRAIN_PAD = 96
+
+
+@functools.lru_cache(maxsize=1)
+def big_grain_surface():
+    """One grain texture a little larger than the frame; each frame shows it at a new offset (finish())."""
+    rng = np.random.default_rng(4242)
+    gh, gw = (H + GRAIN_PAD) // 2, (W + GRAIN_PAD) // 2
+    n = np.kron(rng.normal(0, 1, (gh, gw)).astype(np.float32), np.ones((2, 2), np.float32))
+    a = np.zeros(n.shape + (4,), np.float32)
+    lum = np.clip(n, 0, None) * 0.035
+    a[..., 0] = a[..., 1] = a[..., 2] = lum
+    a[..., 3] = lum + np.clip(-n, 0, None) * 0.045
+    return surface_from_rgba(a)
+
+
 def screen(cr):
+    global _SCREEN_USED
+    _SCREEN_USED = True
     cr.set_source_surface(screen_surface(), 0, 0)
     cr.get_source().set_filter(cairo.FILTER_BILINEAR)
     cr.paint()
 
 
+def _hash01(i, salt=0):
+    return (zlib.crc32((int(i) * 7919 + salt).to_bytes(8, "little", signed=True)) % 100000) / 100000.0
+
+
+def _vnoise(x, salt=0):
+    """Smooth value noise, -0.5..0.5, one random value per unit of x with smoothstep in between."""
+    i = math.floor(x)
+    f = x - i
+    u = f * f * (3 - 2 * f)
+    return (1 - u) * _hash01(i, salt) + u * _hash01(i + 1, salt) - 0.5
+
+
 def flicker(t):
-    """Oil-lamp brightness wobble, -1..1-ish, a pure function of t."""
-    f = int(t * FPS)
-    h = (zlib.crc32(f.to_bytes(4, "little")) % 1000) / 1000.0 - 0.5
+    """Oil-lamp brightness wobble, -1..1-ish, a pure function of t. The random part was a new value every frame (a
+    digital-looking jitter); with the "flicker" upgrade it is smooth noise at ~6 Hz, like a real flame."""
+    if fx("flicker"):
+        h = 0.8 * _vnoise(t * 6.0) + 0.45 * _vnoise(t * 13.0, 1)
+    else:
+        f = int(t * FPS)
+        h = (zlib.crc32(f.to_bytes(4, "little")) % 1000) / 1000.0 - 0.5
     return (0.55 * math.sin(2 * math.pi * 0.9 * t) + 0.35 * math.sin(2 * math.pi * 2.3 * t + 1.1)
             + 0.25 * math.sin(2 * math.pi * 5.3 * t + 2.0) + 0.35 * h)
 
@@ -194,8 +296,54 @@ def lamp(cr, t, strength=1.0, night=0.0, flash=0.0):
 
 
 def finish(cr, t):
-    cr.set_source_surface(grain_surface(int(t * FPS) % 4), 0, 0)
+    if fx("grain"):
+        f = int(round(t * FPS))
+        ox = -2 * int(_hash01(f, 11) * (GRAIN_PAD // 2))
+        oy = -2 * int(_hash01(f, 12) * (GRAIN_PAD // 2))
+        cr.set_source_surface(big_grain_surface(), ox, oy)
+    else:
+        cr.set_source_surface(grain_surface(int(t * FPS) % 4), 0, 0)
     cr.paint()
+
+
+GLOW = 0.75          # light-wrap strength (a plain glow washed the cloth white in the A/B still; this adds
+                     # light only at dark edges next to bright cloth)
+
+
+def screen_used():
+    return _SCREEN_USED
+
+
+def post(surface):
+    """Light wrap over a finished frame: the brightest parts (lamp-lit cloth, punched holes), blurred and screened back
+    on, so the light spills a little over the leather's edges as it does on a real shadow-puppet screen."""
+    if not fx("glow"):
+        return
+    surface.flush()
+    w, h = surface.get_width(), surface.get_height()
+    k = 4
+    sm = cairo.ImageSurface(cairo.FORMAT_ARGB32, w // k, h // k)     # shrink in cairo (C), not numpy
+    c2 = cairo.Context(sm)
+    c2.scale(1 / k, 1 / k)
+    c2.set_source_surface(surface, 0, 0)
+    c2.get_source().set_filter(cairo.FILTER_BILINEAR)
+    c2.paint()
+    sm.flush()
+    small = np.ndarray((h // k, sm.get_stride() // 4, 4), np.uint8, sm.get_data())[:, :w // k, :3]
+    small = small.astype(np.float32) / 255.0                                              # B, G, R
+    lum = small @ np.array([0.07, 0.72, 0.21], np.float32)
+    m = np.clip((lum - 0.72) / 0.28, 0, 1) ** 1.5
+    g = gaussian_filter(small * m[..., None], (3.0, 3.0, 0))
+    g = np.clip(g - small * 0.8, 0, None)      # only where a pixel is darker than the light around it (edges, holes)
+    a = np.concatenate([g[..., ::-1], g.max(-1, keepdims=True)], -1)       # RGB + alpha, premultiplied
+    gs = surface_from_rgba(a)
+    cr = cairo.Context(surface)
+    cr.scale(k, k)
+    cr.set_source_surface(gs, 0, 0)
+    cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+    cr.set_operator(cairo.OPERATOR_ADD)          # ADD is a fast path in pixman; SCREEN cost ~40 ms a frame
+    cr.paint_with_alpha(GLOW)
+    surface.flush()
 
 
 # ------------------------------------------------------------------ path helpers (design units)
@@ -590,8 +738,10 @@ def puppet(cr, rig, x, y, s=1.0, rot=0.0, flip=False, angles=None, alpha=1.0, bl
            rods=True, rod_alpha=1.0, extra=None, only=None, scales=None):
     """Draw a jointed puppet with its root pivot at (x, y). angles: {part: radians}; swap: {part: other sprite};
     blur: screen px of defocus (pulled away from the cloth). Returns {point name: device xy}."""
-    angles = angles or {}
+    angles = dict(angles or {})
     swap = swap or {}
+    if NOW is not None and fx("motion"):
+        x, y, rot = _alive(rig, x, y, rot, s, flip, angles)
     cr.save()
     cr.translate(x, y)
     cr.rotate(rot)
@@ -664,6 +814,121 @@ def split_draw(cr, draw_fn, offA, offB, root_xy, root_rot=0.0, root_s=1.0, flip=
 
 
 # ------------------------------------------------------------------ motion
+
+SPRING_HZ = 2.4       # the inertia spring: how fast a trailing limb catches up
+SPRING_ZETA = 0.42    # damping (< 1: the limb swings past and settles: follow-through)
+LAG_GAIN = 1.8        # radians of swing per body-height of lag, scaled by the part's depth in the rig
+LAG_MAX = 0.24        # never more than ~14 degrees
+BREATH = 0.006        # radians of idle life per part (a puppet is never frozen)
+TREMBLE = 0.0035      # the whole puppet's rod tremble
+
+
+@functools.lru_cache(maxsize=None)
+def _rig_depths(rig_id, parts):
+    parent = {p[0]: p[1] for p in parts}
+    out = {}
+    for name in parent:
+        d, q = 0, parent[name]
+        while q is not None and d < 12:
+            d, q = d + 1, parent.get(q)
+        out[name] = d
+    return out
+
+
+def _alive(rig, x, y, rot, s, flip, angles):
+    """Inertia and idle life for one puppet() call (needs the frame clock, begin_frame). A spring follows the puppet's
+    root; how far it lags behind (in body heights) swings every jointed part back against the motion, deeper parts
+    more, and when the puppet stops the spring swings them through and settles. A puppet standing still gets a slow
+    breath and a tiny rod tremble instead of freezing. Returns the root's (x, y, rot); angles are changed in place."""
+    global _CALL
+    key = (_CALL, id(rig))
+    _CALL += 1
+    ph = (zlib.crc32(f"{key[0]}|{rig.parts[0][0]}".encode()) % 1000) / 159.0   # same in every render process
+    st = _STATE.get(key)
+    lag_x = 0.0
+    if (st is None or not (0 < NOW - st[0] <= 1.6 / FPS)
+            or math.hypot(x - st[5], y - st[6]) > 260 * max(abs(s), 0.3)):
+        _STATE[key] = [NOW, x, y, 0.0, 0.0, x, y]                 # new puppet, a cut or a jump: start at rest
+    else:
+        dt = NOW - st[0]
+        w = 2 * math.pi * SPRING_HZ
+        px, py, vx, vy = st[1:5]
+        n = 4
+        hh = dt / n
+        for _ in range(n):
+            vx += (w * w * (x - px) - 2 * SPRING_ZETA * w * vx) * hh
+            vy += (w * w * (y - py) - 2 * SPRING_ZETA * w * vy) * hh
+            px += vx * hh
+            py += vy * hh
+        _STATE[key] = [NOW, px, py, vx, vy, x, y]
+        lag_x = (px - x) / (1000.0 * max(abs(s), 0.05))           # body heights behind the motion (+ = trailing right)
+    sign = -1.0 if flip else 1.0
+    swing = max(-LAG_MAX, min(LAG_MAX, -LAG_GAIN * lag_x))       # a hanging part's lower end trails the motion
+    depths = _rig_depths(id(rig), tuple((p[0], p[1]) for p in rig.parts))
+    for i, (name, parent, _a, _r) in enumerate(rig.parts):
+        d = depths.get(name, 0)
+        if d == 0:
+            continue
+        wgt = (0.35, 0.75, 1.0)[min(d, 3) - 1] * (0.4 if ("head" in name or "face" in name) else 1.0)
+        life = BREATH * math.sin(2 * math.pi * 0.31 * NOW + ph + 1.7 * i) * (0.5 if "head" in name else 1.0)
+        angles[name] = angles.get(name, 0.0) + sign * swing * wgt + life
+    rot += TREMBLE * (math.sin(2 * math.pi * 0.23 * NOW + ph) + 0.5 * math.sin(2 * math.pi * 0.61 * NOW + 2 * ph))
+    y += 1.6 * abs(s) * math.sin(2 * math.pi * 0.27 * NOW + ph)  # a slow breath of the rod
+    return x, y, rot
+
+
+def pose(t, keys, dur=0.30, overshoot=1.4, ant=0.12, ant_dur=0.16):
+    """keyed() with anticipation (the 12 principles of animation): just before each move the part eases a little the
+    other way (ant x the move, over ant_dur s), then the quick move with overshoot. Use it for limbs, heads and
+    bodies; keep keyed() for alpha, scale and progress values (anticipation would push them below zero)."""
+    v = keyed(t, keys, dur, overshoot)
+    if not fx("motion") or ant <= 0:
+        return v
+    for (ta, va), (tb, vb) in zip(keys, keys[1:]):
+        a0 = max(tb - ant_dur, ta + dur)                         # don't start before the last move has landed
+        if not (a0 <= t < tb + dur * 0.5) or tb - a0 < 0.03:
+            continue
+        if t < tb:
+            p = (t - a0) / (tb - a0)
+            k = -ant * p * p * (3 - 2 * p)
+        else:
+            p = (t - tb) / (dur * 0.5)
+            k = -ant * (1 - p * p * (3 - 2 * p))
+        if isinstance(va, tuple):
+            return tuple(c + k * (b - a) for c, a, b in zip(v, va, vb))
+        return v + k * (vb - va)
+    return v
+
+
+@functools.lru_cache(maxsize=4)
+def _voice_env(key, wavs):
+    import wave as _wave
+    out = []
+    for start, path in wavs:
+        try:
+            with _wave.open(path, "rb") as w:
+                sr, n, ch, sw = w.getframerate(), w.getnframes(), w.getnchannels(), w.getsampwidth()
+                raw = np.frombuffer(w.readframes(n), {2: np.int16, 4: np.int32}.get(sw, np.int16))
+            a = raw.reshape(-1, ch).mean(1).astype(np.float32) / (32768.0 if sw == 2 else 2 ** 31)
+        except Exception:
+            continue
+        hop = sr // FPS
+        frames = len(a) // hop
+        rms = np.sqrt((a[:frames * hop].reshape(frames, hop) ** 2).mean(1) + 1e-12)
+        db = 20 * np.log10(rms)
+        out.append((start, np.clip((db + 42) / 24, 0, 1)))       # ~-42 dB silent .. ~-18 dB fully open
+    return out
+
+
+def voice_open(tl, t):
+    """0..1: how loud the narration is at t (frame-rate envelope of the voice takes): drives a jaw, a lamp breath or
+    a head nod with the voice. Needs real voice takes (0 in a MYTH_DRY render)."""
+    wavs = tuple((b.start, b.wav) for b in getattr(tl, "beats", []) if getattr(b, "wav", None))
+    for start, env in _voice_env(id(tl), wavs):
+        i = int((t - start) * FPS)
+        if 0 <= i < len(env):
+            return float(env[i])
+    return 0.0
 
 
 def keyed(t, keys, dur=0.28, overshoot=1.6):

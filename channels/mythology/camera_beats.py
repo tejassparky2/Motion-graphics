@@ -10,9 +10,28 @@ A SHOTS entry may give its own framings: opt["frames"] = [(zoom, (x, y)), ...], 
 where it is on screen and everything around it grows). Without them: the shot's own zoom/focus (wide), then a
 punch-in left of the focus, then one right of it, in turn.
 """
+import zlib
+
+import puppet_core as pc
+
 MAX_HOLD = 2.6        # seconds a framing may be held
 PUNCH = 0.14          # the cut's own length (a quick punch, not a slow zoom)
 DRIFT = 0.035         # slow push-in during a hold
+
+# Camera grammars (30 Nov 2026): every reel since video 25 used the same wide / left punch / right punch cycle, which
+# makes reels look templated. A reel now gets one of these from its name (pc.reel_seed); grammar 0 is the original.
+# MYTH_FX_OFF=cloth (or all) keeps grammar 0. Offsets stay small so labels (y ~330) and the safe zone are untouched.
+GRAMMARS = (
+    lambda z, x, y: [(z, (x, y)), (z * 1.2, (x - 150, y + 60)), (z * 1.16, (x + 150, y + 40))],
+    lambda z, x, y: [(z, (x, y)), (z * 1.14, (x + 130, y - 40)), (z * 1.24, (x, y + 90))],
+    lambda z, x, y: [(z * 1.06, (x, y)), (z * 1.22, (x - 120, y - 50)), (z, (x, y)), (z * 1.18, (x + 140, y + 70))],
+    lambda z, x, y: [(z, (x, y)), (z * 1.26, (x, y - 70)), (z * 1.12, (x - 160, y + 40)), (z * 1.15, (x + 110, y))],
+)
+
+
+def grammar():
+    s = pc.reel_seed("camera")
+    return 0 if s == 1729 else s % len(GRAMMARS)
 
 
 def frames(opt):
@@ -20,7 +39,7 @@ def frames(opt):
         return opt["frames"]
     z0 = opt.get("z", (1.0, 1.03))[0]
     fx, fy = opt.get("focus", (540, 1060))
-    return [(z0, (fx, fy)), (z0 * 1.2, (fx - 150, fy + 60)), (z0 * 1.16, (fx + 150, fy + 40))]
+    return GRAMMARS[grammar()](z0, fx, fy)
 
 
 def beats(tl, t0, t1, max_hold=MAX_HOLD):

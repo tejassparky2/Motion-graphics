@@ -506,7 +506,29 @@ GAINS = {"tick": 0.5, "sniff": 0.45, "gasp_in": 0.5, "sigh": 0.4, "pop": 0.35, "
          "fall": 0.8, "laugh": 0.0}
 
 
-def build_soundtrack(events, total, path, clips=None, seed=None, bed="plucks", fx_gain=1.0):
+def tp_limit(x, sr, ceiling_db=-2.0, look_ms=12.0):
+    """Look-ahead true-peak limiter (mythology channel, 30 Nov 2026). Peaks are found on a 4x oversampled copy (the
+    peaks between samples that an AAC encoder or a phone's DAC will reproduce), the gain needed to keep them under
+    the ceiling is held over +-look_ms and then averaged over look_ms, so it ducks smoothly just before a peak and
+    recovers just after it, and never lets an oversampled peak past the ceiling. No soft-clip distortion."""
+    from scipy.ndimage import minimum_filter1d, uniform_filter1d
+    from scipy.signal import resample_poly
+    c = 10 ** (ceiling_db / 20)
+    up = resample_poly(x, 4, 1)
+    peak = np.abs(up[: len(x) * 4]).reshape(-1, 4).max(1)
+    peak = np.maximum(peak, np.abs(x))
+    need = np.minimum(1.0, c / np.maximum(peak, 1e-9))
+    w = max(3, int(sr * look_ms / 1000))
+    g = uniform_filter1d(minimum_filter1d(need, size=2 * w + 1), size=w)
+    return x * np.minimum(g, need)
+
+
+def true_peak_db(x):
+    from scipy.signal import resample_poly
+    return 20 * np.log10(max(np.abs(resample_poly(x, 4, 1)).max(), 1e-9))
+
+
+def build_soundtrack(events, total, path, clips=None, seed=None, bed="plucks", fx_gain=1.0, limiter="soft"):
     """Mix music + sound effects (+ voice clips [(start, samples)]) into a -14 LUFS stereo WAV.
     bed="thriller": the suspense drone instead of the plucked loop; bed="pad": the soft ambient bed; bed="doc": the
     documentary bed (Hinglish channel), louder and less ducked; a "hush" cue silences bed and effects for its
@@ -566,11 +588,22 @@ def build_soundtrack(events, total, path, clips=None, seed=None, bed="plucks", f
     mix[-b:] *= np.linspace(1, 0, b)
     # loudness-normalise to -14 LUFS, then keep peaks under -1 dBFS with a soft clip
     meter = pyloudnorm.Meter(SR)
-    mix = pyloudnorm.normalize.loudness(mix, meter.integrated_loudness(mix), -14.0)
-    ceiling = 10 ** (-1 / 20)
-    mix = np.where(np.abs(mix) > 0.8 * ceiling,
-                   np.sign(mix) * (0.8 * ceiling + 0.2 * ceiling * np.tanh((np.abs(mix) - 0.8 * ceiling) / (0.2 * ceiling))),
-                   mix)
+    if limiter == "tp":
+        # The file is written as two identical channels, and a stereo meter (YouTube, ffmpeg ebur128) reads that 3 dB
+        # louder than this mono meter: the old "-14 LUFS" mixes measured -11 LUFS as files (30 Nov 2026). So aim the
+        # mono mix at -17 to get -14 LUFS in the file; true-peak limit at -2 dBTP; make up what the limiter took.
+        target = -17.0
+        for _ in range(3):
+            mix = mix * 10 ** ((target - meter.integrated_loudness(mix)) / 20)
+            mix = tp_limit(mix, SR, -2.0)
+            if meter.integrated_loudness(mix) > target - 0.4:
+                break
+    else:
+        mix = pyloudnorm.normalize.loudness(mix, meter.integrated_loudness(mix), -14.0)
+        ceiling = 10 ** (-1 / 20)
+        mix = np.where(np.abs(mix) > 0.8 * ceiling,
+                       np.sign(mix) * (0.8 * ceiling + 0.2 * ceiling * np.tanh((np.abs(mix) - 0.8 * ceiling) / (0.2 * ceiling))),
+                       mix)
     pcm = (np.clip(mix, -1, 1) * 32767).astype(np.int16)
     stereo = np.repeat(pcm[:, None], 2, axis=1)
     with wave.open(path, "wb") as w:
@@ -578,4 +611,5 @@ def build_soundtrack(events, total, path, clips=None, seed=None, bed="plucks", f
         w.setsampwidth(2)
         w.setframerate(SR)
         w.writeframes(stereo.tobytes())
-    return meter.integrated_loudness(pcm.astype(np.float64) / 32767)
+    lufs = meter.integrated_loudness(pcm.astype(np.float64) / 32767)
+    return lufs + 3.0 if limiter == "tp" else lufs      # "tp": report what a stereo meter reads on the file

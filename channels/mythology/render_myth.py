@@ -27,13 +27,17 @@ sys.path[:0] = [HERE, ROOT]
 
 import cairo  # noqa: E402
 import narrate  # noqa: E402
+import puppet_core as pc  # noqa: E402
 from channel import LANGS, NARRATORS, OUT_ROOT, SFX_GAIN, SFX_KEEP, SFX_MIN_GAP, WHISPER_LANG  # noqa: E402
 from poster import FPS, H, W  # noqa: E402
 
 OUT = OUT_ROOT
 BUILD = os.path.join(ROOT, "build", "mythology")
+# filter_units drops encoder SEI; h264_metadata writes the BT.709 colour tags into the stream itself (30 Nov 2026: the
+# encoder options alone left primaries/transfer untagged)
 CLEAN = ["-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact",
-         "-flags:a", "+bitexact", "-bsf:v", "filter_units=remove_types=6", "-metadata:s:v", "handler_name=",
+         "-flags:a", "+bitexact", "-bsf:v", "filter_units=remove_types=6,h264_metadata=colour_primaries=1:"
+         "transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0", "-metadata:s:v", "handler_name=",
          "-metadata:s:a", "handler_name="]
 
 _mod, _tl = None, None
@@ -71,6 +75,7 @@ def dry_timeline(script, tail):
 
 
 def build_timeline(name, lang):
+    pc.set_reel(name)            # this process too (the features log reads it)
     mod = load_module(name)
     if DRY:
         tl = dry_timeline(mod.SCRIPTS[lang], getattr(mod, "TAIL", narrate.TAIL))
@@ -87,15 +92,34 @@ def build_timeline(name, lang):
 
 def _init(name, lang):
     global _mod, _tl
+    pc.set_reel(name)            # before the scene module loads: its cloth and camera grammar come from the name
     _mod = load_module(name)
     _tl = narrate.Timeline.from_json(json.load(open(_tl_path(name, lang), encoding="utf-8")))
     _tl.lang = lang
 
 
 def draw(surface, frame):
+    pc.begin_frame(frame / FPS)
     cr = cairo.Context(surface)
     _mod.draw(cr, frame / FPS, _tl)
     surface.flush()
+    if pc.screen_used():
+        pc.post(surface)
+
+
+PREROLL = 15     # frames drawn (not written) before a chunk's first frame, so the puppets' springs arrive in motion
+
+
+def preroll(surface, frame):
+    for i in range(max(0, frame - PREROLL), frame):
+        draw(surface, i)
+
+
+# x264 into BT.709 limited range, tagged (YouTube's spec); RGB -> YUV with the BT.709 matrix (ffmpeg's default is
+# BT.601, which shifts the lamp oranges); aq-mode 3 gives dark, flat areas more bits (less banding on lamp-lit cloth)
+X264 = ["-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p",
+        "-c:v", "libx264", "-preset", "slow", "-crf", "14", "-x264-params", "aq-mode=3",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
 
 
 def _part(args):
@@ -103,10 +127,11 @@ def _part(args):
     if _mod is None:
         _init(name, lang)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", f"{W}x{H}", "-r", str(FPS),
-           "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "14", "-pix_fmt", "yuv420p", "-threads", "1", path]
+           "-i", "-", *X264, "-threads", "1", path]
     # owner, 29 Oct 2026: "i want best qaulity possible no limits" - near-lossless master; phone copies are separate
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    preroll(surface, first)
     for i in range(first, last):
         draw(surface, i)
         proc.stdin.write(bytes(surface.get_data()))
@@ -144,7 +169,33 @@ def render(name, lang, audio=True):
         subprocess.check_call(["ffmpeg", "-y", "-loglevel", "error", "-i", silent, "-c", "copy", *CLEAN, out])
     print(f"wrote {out}", file=sys.stderr)
     write_sheet(mod, tl, os.path.join(OUT, f"{stem}_upload_sheet.md"), lang)
+    write_features(name, lang, mod, tl, out)
     return out
+
+
+def write_features(name, lang, mod, tl, out):
+    """What this render used (R&D log, rnd/README.md): joined later with the reel's results, so every rule can be
+    checked against numbers. Goes to myth_out/rnd/features/<video>_<lang>.json (outside the public repo)."""
+    import camera_beats
+    import qc
+    folder = os.path.join(OUT, "rnd", "features")
+    os.makedirs(folder, exist_ok=True)
+    try:
+        commit = subprocess.check_output(["git", "-C", HERE, "rev-parse", "--short", "HEAD"], text=True).strip()
+    except Exception:
+        commit = ""
+    first = tl.beats[0]
+    feat = dict(video=name, lang=lang, file=os.path.basename(out), commit=commit, length_s=round(tl.total, 2),
+                lines=len(tl.beats), hook_text=first.text, hook_s=round(first.dur, 2),
+                first_word_s=round(first.start, 2), fx=pc.fx_state(), fx_off=sorted(pc.FX_OFF),
+                camera_grammar=camera_beats.grammar(), cloth_seed=pc.reel_seed("cloth"),
+                look=getattr(mod, "LOOK", "shadow puppets"), kind=getattr(mod, "KIND", ""),
+                source_text=getattr(mod, "SOURCE_TEXT", ""), experiment=os.environ.get("MYTH_EXPERIMENT", ""),
+                variant=os.environ.get("MYTH_VARIANT", ""))
+    feat["qc"] = qc.measure(out)
+    json.dump(feat, open(os.path.join(folder, f"{name}_{lang}.json"), "w", encoding="utf-8"), ensure_ascii=False,
+              indent=1)
+    print(f"features + QC -> {folder}", file=sys.stderr)
 
 
 def calm_sfx(events):
@@ -164,11 +215,13 @@ def mux_audio(stem, mod, tl, total, silent, out):
     from motion.audio import build_soundtrack
     wav = os.path.join(BUILD, f"{stem}_soundtrack.wav")
     events = calm_sfx(mod.sfx(tl) if hasattr(mod, "sfx") else [])
+    # 30 Nov 2026: a true-peak limiter at -2 dBTP replaces the soft clip (four render logs warned "Possible clipped
+    # samples"); AAC at 48 kHz / 320 kbps (YouTube's spec is 48 kHz; 384 kbps stereo is its upper recommendation)
     lufs = build_soundtrack(events, total, wav, tl.clips(), seed=stem, bed=getattr(mod, "MUSIC", "pad"),
-                            fx_gain=SFX_GAIN)
+                            fx_gain=SFX_GAIN, limiter="tp" if pc.fx("audio") else "soft")
     print(f"soundtrack {lufs:.1f} LUFS", file=sys.stderr)
     subprocess.check_call(["ffmpeg", "-y", "-loglevel", "error", "-i", silent, "-i", wav, "-c:v", "copy", "-c:a", "aac",
-                           "-b:a", "256k", "-shortest", *CLEAN, "-movflags", "+faststart", out])
+                           "-b:a", "320k", "-ar", "48000", "-shortest", *CLEAN, "-movflags", "+faststart", out])
 
 
 def remix(name, lang):
@@ -232,6 +285,7 @@ def still(name, lang, t, out):
     build_timeline(name, lang)
     _init(name, lang)
     s = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    preroll(s, int(t * FPS))
     draw(s, int(t * FPS))
     s.write_to_png(out)
     print(f"wrote {out}", file=sys.stderr)
@@ -249,6 +303,7 @@ def sheet(name, lang, step, out, cols=8, thumb=180):
     sc.paint()
     fr = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     for k, t in enumerate(times):
+        preroll(fr, int(t * FPS))
         draw(fr, int(t * FPS))
         x, y = (k % cols) * thumb, (k // cols) * (th + 24)
         sc.save()

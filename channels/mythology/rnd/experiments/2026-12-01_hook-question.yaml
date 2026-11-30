@@ -1,0 +1,17 @@
+# First experiment, proposed 30 Nov 2026 (research report action plan). Not started: needs the owner's yes and a way
+# to post two variants of one story (Instagram Trial Reels if the Hindi account is eligible; else alternating days).
+id: 2026-12-01_hook-question
+owner_approved: no
+hypothesis: "Adding the exact question the reel will answer by ~3 s (after the impossible claim) lowers the 3 s skip rate"
+variable: hook_form
+variants: {A: "claim only (line 1 as now)", B: "claim + one spoken question line by ~3-5 s"}
+design: paired_trial_reels
+primary_metric: skip_pct
+secondary: [avg_view_pct, stayed_pct, shares, comments]
+planned_n: 16
+stop_rule: "16 pairs or 6 weeks, whichever first"
+pre_pub_scores: {A: "", B: ""}
+results: ""
+decision: ""
+confidence: ""
+notes: "Our winners (Lakshman Rekha, Jarasandha, Mandhata) used claim-only hooks; this tests the research rule, it does not assume it."

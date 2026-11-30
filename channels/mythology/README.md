@@ -108,7 +108,8 @@ Finishing: `finish.py <video> <lang> <n>` makes the cover, the phone copy, the u
 
 ## Voices
 - **Hindi: "Aman"**, the Socho with Tejas narrator (owner: "for hindi the voice you already have"). Indic Parler-TTS
-  named speaker Aman made the prompt; IndicF5 speaks every line; tempo x1.15, studio chain v3.
+  named speaker Aman made the prompt; IndicF5 speaks every line; tempo x1.05 (`channel.py`; this line said x1.15 until 30 Nov 2026, but every past
+  timeline measures 16.0-16.6 characters a second, i.e. 1.05 was used), studio chain v3.
   Known slips: "नए/नई" comes out "नहीं"; "तेज़ चली" comes out "tes chali" (use "तेज़ी से"); a line starting with
   "प्रिंटिंग" stutters. Whisper often hears dh as d and jh as j; check the raw take before retaking.
 - **Kannada (7 Nov 2026): a cloned real voice, the owner choosing which.** The owner rejected Suresh and Vidya

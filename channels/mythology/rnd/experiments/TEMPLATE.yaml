@@ -1,0 +1,17 @@
+# Copy to experiments/<date>_<short-name>.yaml and fill it in BEFORE the first variant is posted.
+id: 2026-12-01_short-name
+owner_approved: no                    # yes once the owner agreed to run it
+hypothesis: "One sentence: changing X will raise Y"
+variable: hook_form                   # ONE thing: hook_form / length / story_kind / first_frame / music_level / fx ...
+variants: {A: "control", B: "change"} # how each is made (script ids, MYTH_FX_OFF value, ...)
+design: paired_trial_reels            # paired_trial_reels / paired_yt_ab / alternating / observational
+primary_metric: skip_pct              # ONE: skip_pct (Instagram 3 s skip, lower is better) or stayed_pct (YouTube)
+secondary: [avg_view_pct, shares, comments]
+planned_n: 16                         # pairs (or reels per variant for alternating)
+stop_rule: "16 pairs or 6 weeks, whichever first"
+pre_pub_scores: {A: "", B: ""}        # AI-judge 1-10 "would you keep watching?", logged before posting
+results: ""                           # filled by `results.py compare` when done
+decision: ""                          # ship_B / keep_A / inconclusive / retest
+confidence: ""                        # low / med / high
+notes: ""                             # festival? algorithm change? posted late?
+# Result rows: results.py add <video> ... --notes "exp=<id> pair=<n> variant=<A|B>"
