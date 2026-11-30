@@ -5,8 +5,12 @@ reels in hindi and kannada for hindi the voice you already have and we try to ma
 chat". This channel has its own chat and its own branch, `ccr-56282fe5-evehq4-mythology`, in its own worktree
 (`<shorts research>/Motion-graphics-myth`). Don't switch the branch of the shared `Motion-graphics` checkout.
 
-**Owner decisions, still open:** Hindi channel name (Kannada is "Namma Purana"). Kannada voice: designed voice A
-(7 Nov 2026). See Voices and Status.
+**New session? Read `HANDOFF.md` first** (30 Nov 2026): the whole workflow, every rule in short, the done list (videos
+1-28, Long 1-3) and the open items. The newer owner rules (no "सोचो" opener, kid-clear scripts, Yakshagana for
+Kannada, posting times, auto-approved scripts) are there and override the older notes below.
+
+**Owner decisions, still open:** Hindi channel name (Kannada is "Namma Purana"). Kannada voice: voice D
+(`design_aman_orig_s11` through IndicF5, 9 Nov 2026). See Voices and Status.
 
 ## Owner instructions, 6 Nov 2026 (night)
 - "make me three 60 seconds or more videos all 3 with different approach animation scene etc in both kannada and

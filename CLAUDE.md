@@ -1,5 +1,7 @@
 # Branch ccr-56282fe5-evehq4-mythology = the Indian mythology 2D animation channel (Hindi + Kannada)
-On this branch, follow **channels/mythology/README.md** (rules, format, voices, workflow, status). It was branched
+**Start with channels/mythology/HANDOFF.md** (30 Nov 2026: where everything is, the owner's rules in short, the exact
+step-by-step commands for a new short, reusable puppets, the done list, open items, and how two sessions share this
+folder). Then follow **channels/mythology/README.md** (rules, format, voices, workflow, status). It was branched
 from `ccr-56282fe5-evehq4-hinglish` (Socho with Tejas) on 6 Nov 2026 and lives in its own worktree,
 `<shorts research>/Motion-graphics-myth`; never switch the branch of the shared `Motion-graphics` checkout.
 Don't make Socho with Tejas videos here; that channel keeps its own chat and branch. The Interestingly Strange rules
