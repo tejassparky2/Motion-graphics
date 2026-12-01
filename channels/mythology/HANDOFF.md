@@ -124,7 +124,8 @@ Shorts (Hindi; Kannada Yakshagana versions for 1-24 only): 1 Kakudmi (time in Br
 Purana after death, 15 Hanuman forgot his powers, 16 Ashtavakra (remade as ashtavakra2), 17 Kumbhakarna's sleep,
 18 Amba/Shikhandi, 19 "andhe ka putra andha" myth-bust, 20 Shabari's berries myth-bust, 21 Krishna Ranchhod,
 22 Death who wept, 23 Bhrigu kicks Vishnu, 24 why snakes' tongues split, 25 Manthara's motive, 26 Jatayu,
-27 Nahusha becomes a python (Udyoga 11-17, Vana 178-181), 28 the soul returns as rain (Chandogya 5.3-5.10).
+27 Nahusha becomes a python (Udyoga 11-17, Vana 178-181), 28 the soul returns as rain (Chandogya 5.3-5.10),
+29 King Nimi lives in your eyelids (Bhagavata 9.13, Vishnu Purana 4.5; first reel to the 30 Nov playbook, 74 s).
 Rejected and not posted: Gandhari's 101 pots. Long videos (landscape, Hindi): Long 1 Six Stories (also Kannada),
 Long 2 Yamlok Yatra (Garuda Purana), Long 3 Uttar Kand ("Ramayan ke baad kya hua?").
 
