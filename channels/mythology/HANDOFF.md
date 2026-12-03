@@ -128,6 +128,7 @@ Purana after death, 15 Hanuman forgot his powers, 16 Ashtavakra (remade as ashta
 29 Samba's prank, the iron club and the arrow that struck Krishna (Bhagavata 11.1, 11.30; 112 s, every step
 explained). Made but REJECTED, not posted: King Nimi in your eyelids (`nimi.py`, owner 1 Dec 2026: "Not good story
 na well explained"): the research list's scores are not the owner's taste; clarity beats the 60-80 s rule.
+30 Ekalavya: the clay guru, seven arrows in the dog's mouth, the thumb (Adi Parva, Ganguli 133/134; 107 s).
 Rejected and not posted: Gandhari's 101 pots. Long videos (landscape, Hindi): Long 1 Six Stories (also Kannada),
 Long 2 Yamlok Yatra (Garuda Purana), Long 3 Uttar Kand ("Ramayan ke baad kya hua?").
 
